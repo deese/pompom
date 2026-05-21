@@ -4,11 +4,18 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -28,6 +35,9 @@ type config struct {
 	ipsetName     string
 	toleranceMs   int64
 	ruleExpiryMin int
+	tlsCert       string
+	tlsKey        string
+	tlsAuto       bool
 }
 
 type knockPayload struct {
@@ -316,6 +326,36 @@ func (s *server) addToIPSet(ip string) error {
 	return nil
 }
 
+func generateSelfSignedCert() (certPEM []byte, keyPEM []byte, err error) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, nil, fmt.Errorf("generate key: %w", err)
+	}
+
+	template := x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject: pkix.Name{
+			Organization: []string{"Pompom Self-Signed"},
+		},
+		NotBefore:             time.Now(),
+		NotAfter:              time.Now().Add(365 * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IPAddresses:           []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
+	}
+
+	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create certificate: %w", err)
+	}
+
+	certPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
+	keyPEM = pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)})
+
+	return certPEM, keyPEM, nil
+}
+
 func envOrDefault(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -326,6 +366,7 @@ func envOrDefault(key, def string) string {
 func main() {
 	toleranceMs, _ := strconv.ParseInt(envOrDefault("TOLERANCE_MS", "60000"), 10, 64)
 	ruleExpiryMin, _ := strconv.Atoi(envOrDefault("RULE_EXPIRY_MINUTES", "10"))
+	tlsAutoStr := envOrDefault("TLS_AUTO", "true")
 
 	cfg := config{
 		listenAddr:    envOrDefault("LISTEN_ADDR", ":8080"),
@@ -335,6 +376,9 @@ func main() {
 		ipsetName:     envOrDefault("IPSET_NAME", "pompom_allowed"),
 		toleranceMs:   toleranceMs,
 		ruleExpiryMin: ruleExpiryMin,
+		tlsCert:       envOrDefault("TLS_CERT", ""),
+		tlsKey:        envOrDefault("TLS_KEY", ""),
+		tlsAuto:       tlsAutoStr == "true" || tlsAutoStr == "1" || tlsAutoStr == "yes",
 	}
 
 	if cfg.secret == "" {
@@ -364,7 +408,46 @@ func main() {
 		if cfg.ruleExpiryMin == 0 {
 			expiryStr = "permanent"
 		}
-		log.Printf("pompom listening on %s%s (target port: %s, expiry: %s)",
+
+		if cfg.tlsCert != "" && cfg.tlsKey != "" {
+			log.Printf("pompom listening on https://%s%s (target port: %s, expiry: %s)",
+				cfg.listenAddr, cfg.knockPath, cfg.targetPort, expiryStr)
+			if err := httpSrv.ListenAndServeTLS(cfg.tlsCert, cfg.tlsKey); err != nil && err != http.ErrServerClosed {
+				log.Fatalf("listen: %v", err)
+			}
+			return
+		}
+
+		if cfg.tlsAuto {
+			certPEM, keyPEM, err := generateSelfSignedCert()
+			if err != nil {
+				log.Fatalf("generate self-signed cert: %v", err)
+			}
+
+			cert, err := tls.X509KeyPair(certPEM, keyPEM)
+			if err != nil {
+				log.Fatalf("load self-signed cert: %v", err)
+			}
+
+			listener, err := net.Listen("tcp", cfg.listenAddr)
+			if err != nil {
+				log.Fatalf("listen: %v", err)
+			}
+
+			tlsConfig := &tls.Config{
+				Certificates: []tls.Certificate{cert},
+			}
+			tlsListener := tls.NewListener(listener, tlsConfig)
+
+			log.Printf("pompom listening on https://%s%s (target port: %s, expiry: %s, TLS: self-signed)",
+				cfg.listenAddr, cfg.knockPath, cfg.targetPort, expiryStr)
+			if err := httpSrv.Serve(tlsListener); err != nil && err != http.ErrServerClosed {
+				log.Fatalf("serve: %v", err)
+			}
+			return
+		}
+
+		log.Printf("pompom listening on http://%s%s (target port: %s, expiry: %s)",
 			cfg.listenAddr, cfg.knockPath, cfg.targetPort, expiryStr)
 		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("listen: %v", err)

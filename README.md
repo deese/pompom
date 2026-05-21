@@ -58,6 +58,34 @@ pompom listening on :8080/knock (target port: 22, expiry: 10min)
 | `IPSET_NAME` | Nombre del ipset que se creará/usará en el host | `pompom_allowed` |
 | `TOLERANCE_MS` | Ventana de tiempo máxima (ms) para aceptar un knock. Protege contra replays tardíos | `60000` (60 s) |
 | `RULE_EXPIRY_MINUTES` | Minutos tras los que la IP se elimina automáticamente del ipset | `10` |
+| `TLS_CERT` | Ruta al certificado TLS (ej. Let's Encrypt). Si se define junto a `TLS_KEY`, se usa este certificado. | — |
+| `TLS_KEY` | Ruta a la clave privada TLS. | — |
+| `TLS_AUTO` | Si es `true` y no hay `TLS_CERT`/`TLS_KEY`, genera un certificado self-signed en memoria al arrancar. | `true` |
+
+---
+
+## TLS / HTTPS
+
+Por defecto, pompom arranca con **HTTPS** utilizando un certificado **self-signed** generado en memoria automáticamente. No se crean archivos temporales en disco.
+
+### Opciones disponibles
+
+1. **Certificado propio (recomendado para producción)**
+   Define `TLS_CERT` y `TLS_KEY` apuntando a tus archivos PEM:
+   ```bash
+   TLS_CERT=/etc/letsencrypt/live/tu.dominio.com/fullchain.pem
+   TLS_KEY=/etc/letsencrypt/live/tu.dominio.com/privkey.pem
+   TLS_AUTO=true   # se ignora porque hay certificado configurado
+   ```
+
+2. **Self-signed automático (por defecto)**
+   Si no configuras `TLS_CERT`/`TLS_KEY` y dejas `TLS_AUTO=true`, el servidor generará un certificado RSA-2048 auto-firmado válido por 365 días.
+
+3. **HTTP plano**
+   Si necesitas HTTP sin cifrado (por ejemplo, detrás de un reverse proxy que termina TLS), desactívalo:
+   ```bash
+   TLS_AUTO=false
+   ```
 
 ---
 
