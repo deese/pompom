@@ -1,0 +1,10 @@
+services:
+  pompom:
+    build: .
+    restart: unless-stopped
+    # network_mode: host es necesario para que iptables afecte al host
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    env_file:
+      - .env

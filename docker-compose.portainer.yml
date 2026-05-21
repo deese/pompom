@@ -1,0 +1,16 @@
+services:
+  pompom:
+    # Imagen publicada automaticamente en GitHub Container Registry (GHCR)
+    # via GitHub Actions cada vez que haces push a main/master.
+    # Reemplaza 'tu-usuario' por tu nombre de usuario u organizacion de GitHub.
+    # Si el repositorio es privado, Portainer necesitara un token de GitHub
+    # con permiso 'read:packages' para descargar la imagen.
+    image: ghcr.io/deese/pompom:latest
+    restart: unless-stopped
+    # network_mode: host es necesario para que iptables/ipset afecten al host
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    env_file:
+      - .env
